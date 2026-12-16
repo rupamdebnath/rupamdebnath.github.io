@@ -42,8 +42,8 @@ export default class TextHandler {
                 contentDirection: 'column',
                 justifyContent: 'space-between',
                 alignItems: 'center',
-                fontFamily: 'https://unpkg.com/three-mesh-ui/examples/assets/Roboto-msdf.json',
-                fontTexture: 'https://unpkg.com/three-mesh-ui/examples/assets/Roboto-msdf.png',
+                fontFamily: './fonts/Roboto-msdf.json',
+                fontTexture: './fonts/Roboto-msdf.png',
                 backgroundColor: new THREE.Color(0x222222),
                 backgroundOpacity: 0.8,
             });
@@ -86,6 +86,10 @@ export default class TextHandler {
     
     close() {
         this.container.visible = false;
+    }
+
+    isOpen() {
+        return this.container.visible;
     }
 
     setSize(width, height) {

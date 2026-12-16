@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
+const PLAYER_RADIUS = 0.45;
+const GROUND_Y = -0.1;
+const DEAD_ZONE = 0.08;
+const TURN_SPEED = 3;
+const CAMERA_OFFSET = new THREE.Vector3(0, 2, -3);
+
 export default class PlayerController {
     constructor(scene, camera, path, onLoaded, options = {}) {
         this.scene = scene;
@@ -8,27 +14,35 @@ export default class PlayerController {
         this.loader = new GLTFLoader();
         this.mixer = null;
         this.model = null;
+        this.gltf = null;
         this.walkAction = null;
         this.runAction = null;
         this.idleAction = null;
         this.idleDelay = 2;
         this.idleTimer = 0;
-        this.isIdlePlaying = false;
-        
-        // Input state
-        this.keys = { w: false, a: false, s: false, d: false, shift: false };
-        this.analogInput = { x: 0, y: 0 };
-        this.analogRun = false;
+
+        this.input = options.input;
+        this.collision = options.collision;
+        this.onBoundary = options.onBoundary || (() => {});
+        this.walkSpeed = options.walkSpeed ?? 2.6;
+        this.runSpeed = options.runSpeed ?? 6;
+
+        // Games change these and put them back when they end.
+        this.controlsEnabled = true;
+        this.alwaysRun = false;
+
+        this.speed = 0;
+        this.turnSpeed = 0;
+        this.look = { yaw: 0, pitch: 0 };
+        this.cameraSnap = true;
+        this.focus = null;
+        this.focusAmount = 0;
 
         // Audio state
         this.audioHandler = options.audioHandler || null;
         this.walkSound = null;
         this.runSound = null;
         this.currentMovementSound = null;
-        
-        // Bind events
-        window.addEventListener('keydown', (e) => this.keys[e.key.toLowerCase()] = true);
-        window.addEventListener('keyup', (e) => this.keys[e.key.toLowerCase()] = false);
 
         this.onLoaded = onLoaded;
         this.initMovementAudio(options);
@@ -83,7 +97,7 @@ export default class PlayerController {
             return;
         }
 
-        if (!isMoving) {
+        if (!isMoving || this.audioHandler.effectsMuted) {
             this.stopMovementSounds();
             return;
         }
@@ -106,111 +120,144 @@ export default class PlayerController {
         }
     }
 
-    setAnalogInput(x, y) {
-        this.analogInput.x = THREE.MathUtils.clamp(x, -1, 1);
-        this.analogInput.y = THREE.MathUtils.clamp(y, -1, 1);
-    }
-
-    setAnalogRun(isPressed) {
-        this.analogRun = !!isPressed;
-    }
-
     load(path) {
         this.loader.load(path, (gltf) => {
+            this.gltf = gltf;
             this.model = gltf.scene;
+            this.model.traverse((child) => {
+                child.castShadow = child.isMesh;
+            });
             this.scene.add(this.model);
             if (this.onLoaded) {
                 this.onLoaded(this.model);
             }
-            if (gltf.animations.length > 1) {
-                this.mixer = new THREE.AnimationMixer(this.model);
-                this.walkAction = this.mixer.clipAction(gltf.animations[1]);
-                this.walkAction.play();
-                this.walkAction.paused = true;
 
-                if (gltf.animations.length > 2) {
-                    this.runAction = this.mixer.clipAction(gltf.animations[2]);
-                    this.runAction.play();
-                    this.runAction.paused = true;
-                }
-
-                if (gltf.animations.length > 0) {
-                    this.idleAction = this.mixer.clipAction(gltf.animations[0]);
-                    this.idleAction.stop();
-                }
-            }
+            const [idle, walk, run] = gltf.animations;
+            this.mixer = new THREE.AnimationMixer(this.model);
+            this.idleAction = this.mixer.clipAction(idle);
+            this.walkAction = this.mixer.clipAction(walk);
+            this.runAction = this.mixer.clipAction(run);
+            [this.idleAction, this.walkAction, this.runAction].forEach((action) => {
+                action.setEffectiveWeight(0);
+                action.play();
+            });
+            this.idleAction.setEffectiveWeight(1);
         });
+    }
+
+    get position() {
+        return this.model.position;
+    }
+
+    teleport(x, z, rotation) {
+        this.model.position.set(x, GROUND_Y, z);
+        this.model.rotation.y = rotation;
+        this.speed = 0;
+        this.turnSpeed = 0;
+        this.look.yaw = 0;
+        this.look.pitch = 0;
+        this.focus = null;
+        this.cameraSnap = true;
+    }
+
+    // Dragging looks around the player; moving swings the camera back behind it.
+    addLook(yaw, pitch) {
+        this.look.yaw += yaw;
+        this.look.pitch = THREE.MathUtils.clamp(this.look.pitch + pitch, -0.5, 0.7);
+    }
+
+    // Frames something other than the player until it moves. isActive() ends it from outside.
+    focusOn({ position, target, isActive }) {
+        this.focus = { position, target, isActive };
     }
 
     update(deltaTime) {
         if (!this.model) return;
 
-        const isRunRequested = (this.keys.shift || this.analogRun) && !!this.runAction;
-        const moveSpeed = (isRunRequested ? 4 : 2) * deltaTime;
-        const rotateSpeed = 3 * deltaTime;
-        let isMoving = false;
+        const damp = THREE.MathUtils.damp;
+        let forwardInput = this.controlsEnabled ? this.input.forward : 0;
+        let turnInput = this.controlsEnabled ? this.input.turn : 0;
+        if (Math.abs(forwardInput) <= DEAD_ZONE) forwardInput = 0;
+        if (Math.abs(turnInput) <= DEAD_ZONE) turnInput = 0;
 
-        const keyboardForward = (this.keys.w ? 1 : 0) - (this.keys.s ? 1 : 0);
-        const keyboardTurn = (this.keys.a ? 1 : 0) - (this.keys.d ? 1 : 0);
+        // 1. Movement & rotation
+        const isRunRequested = this.alwaysRun || this.input.isHeld('run');
+        const maxSpeed = isRunRequested ? this.runSpeed : this.walkSpeed;
+        const targetSpeed = forwardInput * maxSpeed * (forwardInput < 0 ? 0.5 : 1);
+        this.speed = damp(this.speed, targetSpeed, 10, deltaTime);
+        this.turnSpeed = damp(this.turnSpeed, turnInput * TURN_SPEED, 14, deltaTime);
 
-        const forwardInput = THREE.MathUtils.clamp(keyboardForward + this.analogInput.y, -1, 1);
-        const turnInput = THREE.MathUtils.clamp(keyboardTurn - this.analogInput.x, -1, 1);
-        const deadZone = 0.08;
-
-        // 1. Handle Movement & Rotation
-        if (Math.abs(forwardInput) > deadZone) {
-            this.model.translateZ(moveSpeed * forwardInput);
-            isMoving = true;
+        this.model.rotation.y += this.turnSpeed * deltaTime;
+        this.model.translateZ(this.speed * deltaTime);
+        const hitBoundary = this.collision.resolve(this.model.position, PLAYER_RADIUS);
+        if (hitBoundary && forwardInput !== 0) {
+            this.onBoundary();
         }
 
-        if (Math.abs(turnInput) > deadZone) {
-            this.model.rotation.y += rotateSpeed * turnInput;
-            isMoving = true;
+        const isMoving = forwardInput !== 0 || turnInput !== 0;
+        this.updateAnimation(deltaTime, isMoving);
+        this.updateMovementAudio(isMoving, isMoving && isRunRequested);
+        this.updateCamera(deltaTime, isMoving);
+    }
+
+    updateAnimation(deltaTime, isMoving) {
+        if (!this.mixer) return;
+
+        const damp = THREE.MathUtils.damp;
+        const pace = Math.max(Math.abs(this.speed), Math.abs(this.turnSpeed) * 0.5);
+        const runWeight = THREE.MathUtils.smoothstep(pace, this.walkSpeed, this.walkSpeed + 1.5);
+        const moveWeight = THREE.MathUtils.smoothstep(pace, 0.05, 0.6);
+
+        this.idleTimer = isMoving ? 0 : this.idleTimer + deltaTime;
+        this.idleAction.timeScale = this.idleTimer > this.idleDelay ? 1 : 0.15;
+
+        const blend = (action, weight) => {
+            action.setEffectiveWeight(damp(action.getEffectiveWeight(), weight, 12, deltaTime));
+        };
+        blend(this.idleAction, 1 - moveWeight);
+        blend(this.walkAction, moveWeight * (1 - runWeight));
+        blend(this.runAction, moveWeight * runWeight);
+
+        const direction = this.speed < -0.05 ? -1 : 1;
+        this.walkAction.timeScale = direction * Math.max(0.5, pace / 2);
+        this.runAction.timeScale = direction * Math.pow(Math.max(1, pace / 4), 0.7);
+        this.mixer.update(deltaTime);
+    }
+
+    updateCamera(deltaTime, isMoving) {
+        if (isMoving) {
+            this.look.yaw = THREE.MathUtils.damp(this.look.yaw, 0, 3, deltaTime);
+            this.look.pitch = THREE.MathUtils.damp(this.look.pitch, 0, 3, deltaTime);
         }
 
-        // 2. Control Walk Animation
-        if (this.mixer) {
-            const isRunning = isMoving && isRunRequested;
+        const { x, y, z } = this.model.position;
+        const offset = CAMERA_OFFSET.clone()
+            .applyAxisAngle(new THREE.Vector3(1, 0, 0), this.look.pitch)
+            .applyAxisAngle(new THREE.Vector3(0, 1, 0), this.model.rotation.y + this.look.yaw);
 
-            if (isMoving) {
-                this.idleTimer = 0;
-                if (this.idleAction && this.isIdlePlaying) {
-                    this.idleAction.stop();
-                    this.isIdlePlaying = false;
-                }
-            } else {
-                this.idleTimer += deltaTime;
-            }
-
-            if (this.walkAction) {
-                this.walkAction.paused = !(isMoving && !isRunning);
-            }
-
-            if (this.runAction) {
-                this.runAction.paused = !isRunning;
-            }
-
-            if (!isMoving && this.idleAction && !this.isIdlePlaying && this.idleTimer >= this.idleDelay) {
-                this.idleAction.reset();
-                this.idleAction.play();
-                this.isIdlePlaying = true;
-            }
-
-            this.mixer.update(deltaTime);
-            this.updateMovementAudio(isMoving, isRunning);
+        if (this.focus && (isMoving || !this.focus.isActive())) {
+            this.focus.isEnding = true;
+        }
+        const focusGoal = this.focus && !this.focus.isEnding ? 1 : 0;
+        this.focusAmount = this.cameraSnap ? 0 : THREE.MathUtils.damp(this.focusAmount, focusGoal, 5, deltaTime);
+        if (this.focusAmount < 0.01 && !focusGoal) {
+            this.focus = null;
         }
 
-        // 3. Camera Follow (Third Person)
-        const relativeOffset = new THREE.Vector3(0, 2, -3);
-        // Apply rotation only
-        const rotatedOffset = relativeOffset.clone().applyQuaternion(this.model.quaternion);
+        // Pull the camera in front of houses and trunks instead of letting it clip through them.
+        const clear = Math.max(0.15, this.collision.clearFraction(x, z, x + offset.x, z + offset.z));
+        const target = new THREE.Vector3(x + offset.x * clear, Math.max(0.3, y + offset.y), z + offset.z * clear);
 
-        // Add position manually
-        const cameraOffset = this.model.position.clone().add(rotatedOffset);
+        const lookTarget = new THREE.Vector3(x, y + 1.5, z);
+        if (this.focus) {
+            target.lerp(this.focus.position, this.focusAmount);
+            lookTarget.lerp(this.focus.target, this.focusAmount);
+        }
 
-        // Smoothly follow the player
-        this.camera.position.lerp(cameraOffset, 0.1); 
-        this.camera.lookAt(this.model.position.x, this.model.position.y + 1.5, this.model.position.z);
+        const follow = this.cameraSnap ? 1 : 1 - Math.exp(-6 * deltaTime);
+        this.cameraSnap = false;
+        this.camera.position.lerp(target, follow);
+        this.camera.lookAt(lookTarget);
     }
 
     dispose() {

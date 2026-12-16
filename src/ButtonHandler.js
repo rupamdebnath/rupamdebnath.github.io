@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import ThreeMeshUI from 'three-mesh-ui';
 
+const COLORS = { normal: 0x6666ff, hover: 0x9999ff, pressed: 0xff0000 };
+
 export default class ButtonHandler {
+    // Turned off while a game or a menu is on screen.
+    static enabled = true;
+
     constructor(scene, camera, renderer, position = new THREE.Vector3(0, 0, 0), rotation) {
         this.scene = scene;
         this.camera = camera;
@@ -17,6 +22,7 @@ export default class ButtonHandler {
         this.raycaster = new THREE.Raycaster();
         this.mouse = new THREE.Vector2();
 
+        this.state = 'normal';
         this.audioHandler = null;
         this.clickCallback = () => {};
 
@@ -31,8 +37,8 @@ export default class ButtonHandler {
             padding: 0.05,
             justifyContent: 'center',
             alignItems: 'center',
-            fontFamily: 'https://unpkg.com/three-mesh-ui/examples/assets/Roboto-msdf.json',
-            fontTexture: 'https://unpkg.com/three-mesh-ui/examples/assets/Roboto-msdf.png',
+            fontFamily: './fonts/Roboto-msdf.json',
+            fontTexture: './fonts/Roboto-msdf.png',
             backgroundColor: new THREE.Color(0x222222),
             backgroundOpacity: 0.8,
         });
@@ -80,40 +86,47 @@ export default class ButtonHandler {
         this.mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
     }
 
-    onClick(event) {
+    isPointed(event) {
+        // Clicks on the HTML interface must not reach the buttons behind it.
+        if (!ButtonHandler.enabled || !(event.target instanceof HTMLCanvasElement) || !this.isVisible()) {
+            return false;
+        }
         this.getMouse(event);
-
         this.raycaster.setFromCamera(this.mouse, this.camera);
-        const intersects = this.raycaster.intersectObject(this.button, true);
+        return this.raycaster.intersectObject(this.button, true).length > 0;
+    }
 
-        if (intersects.length > 0) {
-            this.button.set({
-                backgroundColor: new THREE.Color(0xff0000)
-            });
-            
-            // Play door sound if audio handler is available
-            if (this.audioHandler) {
-                this.audioHandler.playDoorSound();
+    isVisible() {
+        for (let object = this.button; object; object = object.parent) {
+            if (!object.visible) {
+                return false;
             }
-            
-            this.clickCallback();
+        }
+        return true;
+    }
+
+    setState(state) {
+        if (state !== this.state) {
+            this.state = state;
+            this.button.set({ backgroundColor: new THREE.Color(COLORS[state]) });
         }
     }
 
-    onHover(event) {
-        this.getMouse(event);
-
-        this.raycaster.setFromCamera(this.mouse, this.camera);
-        const intersects = this.raycaster.intersectObject(this.button, true);
-
-        if (intersects.length > 0) {
-            this.button.set({
-                backgroundColor: new THREE.Color(0x9999ff)
-            });
-        } else {
-            this.button.set({
-                backgroundColor: new THREE.Color(0x6666ff)
-            });
+    onClick(event) {
+        if (this.isPointed(event)) {
+            this.setState('pressed');
+            this.press();
         }
+    }
+
+    press() {
+        if (this.audioHandler) {
+            this.audioHandler.playDoorSound();
+        }
+        this.clickCallback();
+    }
+
+    onHover(event) {
+        this.setState(this.isPointed(event) ? 'hover' : 'normal');
     }
 }

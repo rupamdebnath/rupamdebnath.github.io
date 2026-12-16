@@ -67,8 +67,6 @@ export default class FireHandler {
 		flameGroup.add(flameA, flameB, flameC);
 
 		const fireLight = new THREE.PointLight('#ff7d2f', options.lightIntensity ?? 2, options.lightDistance ?? 8, 2);
-		fireLight.castShadow = true;
-		fireLight.shadow.mapSize.set(256, 256);
 		fireLight.position.set(0, baseScale * 0.7, 0);
 		flameGroup.add(fireLight);
 

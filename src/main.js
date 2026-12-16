@@ -5,15 +5,27 @@ you may not use this file except in compliance with the License.
 */
 
 import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { Sky } from 'three/examples/jsm/Addons.js';
+import { Sky } from 'three/addons/objects/Sky.js';
 import { CSS3DRenderer } from 'three/addons/renderers/CSS3DRenderer.js';
 import PlayerController from './PlayerController.js';
 import House from './House.js';
 import ThreeMeshUI from 'three-mesh-ui';
 import AudioHandler from './AudioHandler.js';
+import ButtonHandler from './ButtonHandler.js';
 import VideoHandler from './VideoHandler.js';
 import PropsPlacement from './PropsPlacement.js';
+import Input from './Input.js';
+import Interface from './ui/Interface.js';
+import CollisionWorld from './world/CollisionWorld.js';
+import ForestEdge from './world/ForestEdge.js';
+import Interactions from './world/Interactions.js';
+import Arcade, { GAMES } from './games/Arcade.js';
+import Portals from './games/Portals.js';
+
+// How far from the centre the player can walk. The fence and the thick forest start right behind it.
+const FOREST_RADIUS = 35;
+
+THREE.Cache.enabled = true; // the same prop files are used by the forest and the games
 
 const scene = new THREE.Scene();
 
@@ -24,64 +36,14 @@ sky.material.uniforms['rayleigh'].value = 3;
 sky.material.uniforms['mieCoefficient'].value = 0.002;
 sky.material.uniforms['mieDirectionalG'].value = 0.99;
 sky.material.uniforms['sunPosition'].value.set(-110, 10, 0);
-sky.scale.setScalar(100);
+sky.scale.setScalar(1000);
 scene.add(sky);
 
 //Canvas
 const canvas = document.querySelector('canvas.webgl');
 
-//Screen-space controls helper
-const controlsHelper = document.createElement('div');
-controlsHelper.className = 'controls-helper';
-controlsHelper.innerHTML = `
-    <h3>Controls</h3>
-    <p>Use W, A, S, D to control the fox.</p>
-    <p>Use the joystick in case of phone browser.</p>
-    <p>Hold Shift to sprint.</p>
-    <p>Click the blue buttons with the mouse to interact.</p>
-    <button class="controls-music-toggle" id="music-toggle-btn" type="button">Music: ON</button>
-`;
-document.body.appendChild(controlsHelper);
-
-//For mobile controls joystick and run
-const mobileControls = document.createElement('div');
-mobileControls.className = 'mobile-controls';
-mobileControls.innerHTML = `
-    <div class="mobile-joystick" id="mobile-joystick" aria-label="Movement joystick">
-        <div class="mobile-joystick-knob" id="mobile-joystick-knob"></div>
-    </div>
-    <button class="mobile-btn mobile-btn-run" type="button" id="mobile-run-btn">Run</button>
-`;
-document.body.appendChild(mobileControls);
-
-const isTouchDevice =
-    ('ontouchstart' in window) ||
-    (navigator.maxTouchPoints > 0) ||
-    window.matchMedia('(pointer: coarse)').matches;
-
-if (isTouchDevice) {
-    mobileControls.classList.add('is-visible');
-}
-
-const contactOverlay = document.createElement('div');
-contactOverlay.className = 'contact-overlay';
-contactOverlay.innerHTML = `
-    <div class="contact-overlay-card" role="dialog" aria-modal="true" aria-label="Contact links">
-        <button class="contact-overlay-close" type="button" aria-label="Close contact overlay">Close</button>
-        <h3>Contact</h3>
-        <a href="https://www.linkedin.com/in/devrupam" target="_blank" rel="noopener noreferrer">Open LinkedIn Profile</a>
-    </div>
-`;
-document.body.appendChild(contactOverlay);
-
-const closeContactOverlayButton = contactOverlay.querySelector('.contact-overlay-close');
-const closeContactOverlay = () => {
-    contactOverlay.classList.remove('is-visible');
-};
-
-if (closeContactOverlayButton) {
-    closeContactOverlayButton.addEventListener('click', closeContactOverlay);
-}
+const input = new Input(canvas);
+const collision = new CollisionWorld(FOREST_RADIUS);
 
 //Texture Loader
 const textureLoader = new THREE.TextureLoader();
@@ -136,9 +98,10 @@ const floor = new THREE.Mesh(
 scene.add(floor);
 floor.rotation.x = - Math.PI * 0.5; 
 
+const forestEdge = new ForestEdge(scene, FOREST_RADIUS, floor);
+
 //PropsPlacement
-//new PropsPlacement(scene);
-const propsPlacement = new PropsPlacement(scene);
+const propsPlacement = new PropsPlacement(scene, collision);
 
 //Light
 const ambientLight = new THREE.AmbientLight('#86cdff', 0.275); // White light, full intensity
@@ -150,11 +113,9 @@ directionalLight.target.position.set(100, 0, 0);
 scene.add(directionalLight.target);
 scene.add(directionalLight);
 
-//Circling lights
+//Circling light
 const clight1 = new THREE.PointLight('#8800ff', 6);
-const clight2 = new THREE.PointLight('#ff0088', 6);
-const clight3 = new THREE.PointLight('#ff0000', 6);
-scene.add(clight1, clight2, clight3);
+scene.add(clight1);
 
 // Sizes
 const sizes = {
@@ -167,14 +128,14 @@ const camera = new THREE.PerspectiveCamera( 75, sizes.width / sizes.height, 0.1,
 scene.add( camera );
 
 //ShadowMapping
-directionalLight.shadow.mapSize.width = 1024;
-directionalLight.shadow.mapSize.height = 1024;
+directionalLight.shadow.mapSize.width = 2048;
+directionalLight.shadow.mapSize.height = 2048;
 directionalLight.shadow.camera.top = 35;
 directionalLight.shadow.camera.right = 35;
 directionalLight.shadow.camera.bottom = -35;
 directionalLight.shadow.camera.left = -35;
 directionalLight.shadow.camera.near = 1;
-directionalLight.shadow.camera.far = 80;
+directionalLight.shadow.camera.far = 130;
 
 //Fog
 scene.fog = new THREE.FogExp2('#02343f', 0.01);
@@ -183,12 +144,12 @@ clight1.shadow.mapSize.width = 256;
 clight1.shadow.mapSize.height = 256;
 clight1.shadow.camera.far = 10;
 
-//Controls
-const controls = new OrbitControls( camera, canvas );
-controls.enableDamping = true; // Adds inertia to the controls
-
 //Renderer
-const renderer = new THREE.WebGLRenderer({ canvas: canvas });
+// alpha: a playing video sits behind the canvas and shows through a hole in it
+const renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true });
+const MAX_PIXEL_RATIO = Math.min(window.devicePixelRatio, 1.75);
+let pixelRatio = MAX_PIXEL_RATIO;
+renderer.setPixelRatio(pixelRatio);
 renderer.setSize( sizes.width, sizes.height );
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
@@ -203,26 +164,13 @@ const audioHandler = new AudioHandler(scene, camera, './audio/nightsound');
 audioHandler.loadBackgroundMusic('./audio/nightsound');
 audioHandler.loadDoorSound('./audio/door');
 
-const musicToggleButton = document.getElementById('music-toggle-btn');
-
-if (musicToggleButton) {
-    const updateMusicButtonLabel = () => {
-        musicToggleButton.textContent = audioHandler.isBackgroundMusicPlaying() ? 'Music: ON' : 'Music: OFF';
-    };
-
-    musicToggleButton.addEventListener('click', async () => {
-        await audioHandler.toggleBackgroundMusic();
-        updateMusicButtonLabel();
-    });
-
-    // Sync label after load/autoplay resolves.
-    setTimeout(updateMusicButtonLabel, 400);
-}
+const ui = new Interface({ input, audioHandler });
 
 //*
 //Videos
 //
-const videoHandler1 = new VideoHandler(scene, camera, { renderer: css3dRenderer });
+const videoOptions = { canvas, textureLoader, collision };
+const videoHandler1 = new VideoHandler(scene, camera, videoOptions);
 videoHandler1.addYouTubeScreen({
     videoId: 'OkSgA-h6T_g',
     position: new THREE.Vector3(-5, 1, 0),
@@ -238,7 +186,7 @@ videoHandler1.addText(renderer, `- This is a VR experience simulating Excavator
     - NWH Vehicle Physics plugin for Unity
     - Meta Quest 2 integration`);
 
-const videoHandler2 = new VideoHandler(scene, camera, { renderer: css3dRenderer });
+const videoHandler2 = new VideoHandler(scene, camera, videoOptions);
 videoHandler2.addYouTubeScreen({
     videoId: 'z5sBe9x4MQ4',
     position: new THREE.Vector3(5, 1, 0),
@@ -253,7 +201,7 @@ videoHandler2.addText(renderer, `- A VR experience on Meta Quest 2
     - World Canvas UI for VR interactions
     - Firebase backend for user analytics`);
 
-const videoHandler3 = new VideoHandler(scene, camera, { renderer: css3dRenderer });
+const videoHandler3 = new VideoHandler(scene, camera, videoOptions);
 videoHandler3.addYouTubeScreen({
     videoId: 'kt3lBWyDWr4',
     position: new THREE.Vector3(-20, 1, 0),
@@ -269,7 +217,7 @@ videoHandler3.addText(renderer, `- A VR experience on Meta Quest 2
     - Vehicle Navigation system using waypoints and minimap RenderTexture
     - State system for instructions in order and triggering events`);
 
-const videoHandler4 = new VideoHandler(scene, camera, { renderer: css3dRenderer });
+const videoHandler4 = new VideoHandler(scene, camera, videoOptions);
 videoHandler4.addYouTubeScreen({
     videoId: 'XO_xTD_JfwI',
     position: new THREE.Vector3(20, 1, 0),
@@ -284,7 +232,7 @@ videoHandler4.addText(renderer, `- Physics simulation of a Crane System in Unity
     - An example of a system I love to build, where precise calculations matter
     - Accuracy to real world physics was a key requirement`);
 
-const videoHandler5 = new VideoHandler(scene, camera, { renderer: css3dRenderer });
+const videoHandler5 = new VideoHandler(scene, camera, videoOptions);
 videoHandler5.addYouTubeScreen({
     videoId: 'lzS9ngEzByA',
     position: new THREE.Vector3(10, 1, -4),
@@ -298,7 +246,7 @@ videoHandler5.addText(renderer, `- Realistic liquid simulation
     - Zebra Liquid plugin for Unity used for accurate fluid dynamics
     - Liquid should simulate read world molten metal pouring and filling of containers`);
 
-const videoHandler6 = new VideoHandler(scene, camera, { renderer: css3dRenderer });
+const videoHandler6 = new VideoHandler(scene, camera, videoOptions);
 videoHandler6.addYouTubeScreen({
     videoId: 'CxssugdHCzc',
     position: new THREE.Vector3(-10, 1, -4),
@@ -313,7 +261,7 @@ videoHandler6.addText(renderer, `- A VR experience on Meta Quest 2
     - Oculus SDK for hand tracking, grabbing and interactions
     - Object Snap mechanics`);
 
-const videoHandler7 = new VideoHandler(scene, camera, { renderer: css3dRenderer });
+const videoHandler7 = new VideoHandler(scene, camera, videoOptions);
 videoHandler7.addYouTubeScreen({
     videoId: 'SNjSbJAKCgk',
     position: new THREE.Vector3(-15, 1, 5),
@@ -328,7 +276,7 @@ videoHandler7.addText(renderer, `- Wire Rope mechanics in VR
     - Joints and Colliders for interactions with the rope
     - Real World Crane system simulation with accurate physics`);
 
-const videoHandler8 = new VideoHandler(scene, camera, { renderer: css3dRenderer });
+const videoHandler8 = new VideoHandler(scene, camera, videoOptions);
 videoHandler8.addYouTubeScreen({
     videoId: 'RFiL0bO9kkg',
     position: new THREE.Vector3(15, 1, 5),
@@ -343,7 +291,7 @@ videoHandler8.addText(renderer, `- Perfect example of different joints in Unity
     - Similar to how a claw machine works in real life to grab toys
     - It was quite a challenging project to get the physics and interactions right`);
 
-const videoHandler9 = new VideoHandler(scene, camera, { renderer: css3dRenderer });
+const videoHandler9 = new VideoHandler(scene, camera, videoOptions);
 videoHandler9.addYouTubeScreen({
     videoId: 'hL3WFsaw8Hg',
     position: new THREE.Vector3(10, 1, 15),
@@ -358,7 +306,7 @@ videoHandler9.addText(renderer, `- PC simulation of Dynapac Roller
     - One Input changes multiple parameters of the machine
     - Hence, an Observer Architectural Pattern was used`);
 
-const videoHandler10 = new VideoHandler(scene, camera, { renderer: css3dRenderer });
+const videoHandler10 = new VideoHandler(scene, camera, videoOptions);
 videoHandler10.addYouTubeScreen({
     videoId: 'Hg_oFt0ftmE',
     position: new THREE.Vector3(-10, 1, 15),
@@ -373,6 +321,11 @@ videoHandler10.addText(renderer, `- A multiplayer game using Unity NetCode for G
     - Real-time synchronization of player actions and game state across the network
     - Weather and day/night systems with dynamic changes in scene, particle systems used for rain and snow effects`);
 
+const videoHandlers = [
+    videoHandler1, videoHandler2, videoHandler3, videoHandler4, videoHandler5,
+    videoHandler6, videoHandler7, videoHandler8, videoHandler9, videoHandler10
+];
+
 //Resizing
 window.addEventListener('resize', () => {
     sizes.width = window.innerWidth;
@@ -381,7 +334,6 @@ window.addEventListener('resize', () => {
     camera.updateProjectionMatrix();
     renderer.setSize(sizes.width, sizes.height);
     css3dRenderer.setSize(sizes.width, sizes.height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 });
 //shadows
 renderer.shadowMap.enabled = true;
@@ -397,31 +349,36 @@ const houses = [
         textureLoader,
         position: new THREE.Vector3(0, 0, 0),
         rotation: rotDeg(0, 0, 0),
-        audioHandler
+        audioHandler,
+        collision
     }),
     new House(scene, {
         textureLoader,
         position: new THREE.Vector3(20, 0, 10),
         rotation: rotDeg(0, -60, 0),
-        audioHandler
+        audioHandler,
+        collision
     }),
     new House(scene, {
         textureLoader,
         position: new THREE.Vector3(-20, 0, 10),
         rotation: rotDeg(0, 60, 0),
-        audioHandler
+        audioHandler,
+        collision
     }),
         new House(scene, {
         textureLoader,
         position: new THREE.Vector3(20, 0, -10),
         rotation: rotDeg(0, -45, 0),
-        audioHandler
+        audioHandler,
+        collision
     }),
     new House(scene, {
         textureLoader,
         position: new THREE.Vector3(-20, 0, -10),
         rotation: rotDeg(0, 45, 0),
-        audioHandler
+        audioHandler,
+        collision
     })
 ];
 
@@ -481,12 +438,10 @@ houses[4].setTextContent(`I would love to connect with you and share ideas! Feel
 
     github - https://github.com/rupamdebnath`);
 
-if (houses[4].infoButton && houses[4].infoText) {
-    houses[4].infoButton.clickCallback = () => {
-        houses[4].infoText.open();
-        contactOverlay.classList.add('is-visible');
-    };
-}
+houses[4].infoButton.clickCallback = () => {
+    houses[4].infoText.open();
+    ui.openContact();
+};
 
 let hasDisposedScene = false;
 
@@ -503,29 +458,21 @@ function disposeScene() {
     });
     House.releaseSharedResources();
 
-    if (controlsHelper && controlsHelper.parentNode) {
-        controlsHelper.parentNode.removeChild(controlsHelper);
-    }
-
-    if (contactOverlay && contactOverlay.parentNode) {
-        contactOverlay.parentNode.removeChild(contactOverlay);
-    }
-
-    if (mobileControls && mobileControls.parentNode) {
-        mobileControls.parentNode.removeChild(mobileControls);
-    }
-
-    controls.dispose();
-    if (player && typeof player.dispose === 'function') {
-        player.dispose();
-    }
+    arcade.dispose();
+    player.dispose();
+    forestEdge.dispose();
     propsPlacement.dispose();
     audioHandler.dispose();
-    videoHandler.dispose();
+    videoHandlers.forEach((videoHandler) => videoHandler.dispose());
     renderer.dispose();
 }
 
-window.addEventListener('beforeunload', disposeScene);
+// pagehide and not beforeunload, which also fires for mailto links while the page stays open
+window.addEventListener('pagehide', (event) => {
+    if (!event.persisted) {
+        disposeScene();
+    }
+});
 
 //light rotation
 const radius = 5; 
@@ -537,104 +484,217 @@ const player = new PlayerController(scene, camera, './models/Fox.glb', (model) =
     model.position.set(0, -0.1, 15);
     model.rotation.y = Math.PI; 
 }, {
+    input,
+    collision,
+    onBoundary: () => ui.showNotice('The forest is too thick to go any further.'),
     audioHandler,
     walkSoundPath: './audio/walk.mp3',
     runSoundPath: './audio/walk.mp3'
 });
 
-const joystickBase = document.getElementById('mobile-joystick');
-const joystickKnob = document.getElementById('mobile-joystick-knob');
-const mobileRunButton = document.getElementById('mobile-run-btn');
+//Games
+const portals = new Portals(scene, GAMES);
+const interactions = new Interactions(input, player);
 
-let joystickPointerId = null;
-
-const resetJoystick = () => {
-    player.setAnalogInput(0, 0);
-    if (joystickKnob) {
-        joystickKnob.style.transform = 'translate(-50%, -50%)';
+const onArcadeStateChange = (state, info) => {
+    const isExploring = state === 'closed';
+    interactions.enabled = isExploring;
+    ButtonHandler.enabled = isExploring;
+    portals.visible = state === 'closed' || state === 'menu';
+    if (!isExploring) {
+        VideoHandler.active?.stop();
     }
-    joystickPointerId = null;
+    ui.setArcadeState(state, info);
 };
 
-const updateJoystick = (event) => {
-    if (!joystickBase || !joystickKnob) {
+const arcade = new Arcade({
+    renderer, scene, camera, player, collision, input, audioHandler,
+    onStateChange: onArcadeStateChange
+});
+ui.gamesButton.addEventListener('click', () => arcade.openMenu());
+
+//Things the player can use with E
+portals.portals.forEach(({ info, x, z }) => {
+    interactions.add({ x, z, radius: 2.2, label: () => `Play ${info.title}`, action: () => arcade.prepare(info.id) });
+});
+
+houses.forEach((house) => {
+    const open = house.infoButton.clickCallback;
+    house.infoButton.clickCallback = () => {
+        open();
+        player.focusOn(house.getReadingView(camera));
+    };
+
+    const { x, z } = house.getEntrance();
+    interactions.add({
+        x, z, radius: 2.4,
+        label: () => (house.infoText.isOpen() ? 'Close' : `Read ${house.buttonText}`),
+        action: () => house.toggleInfo()
+    });
+});
+
+videoHandlers.forEach((videoHandler) => {
+    const front = new THREE.Vector3(0, 0, 1.6).applyEuler(videoHandler.screen.rotation).add(videoHandler.position);
+    interactions.add({
+        x: front.x, z: front.z, radius: 2,
+        label: () => (VideoHandler.active === videoHandler ? 'Stop video' : 'Play video'),
+        action: () => (VideoHandler.active === videoHandler ? videoHandler.stop() : videoHandler.play())
+    });
+});
+
+//Looking around and clicking screens
+const DRAG_THRESHOLD = 6;
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let drag = null;
+
+const findVideoAt = (event) => {
+    pointer.set((event.clientX / sizes.width) * 2 - 1, -(event.clientY / sizes.height) * 2 + 1);
+    raycaster.setFromCamera(pointer, camera);
+    const targets = [...videoHandlers.map(({ surface }) => surface), ...houses.map(({ walls }) => walls)];
+    const hit = raycaster.intersectObjects(targets, false)[0];
+    return hit && videoHandlers.find(({ surface }) => surface === hit.object);
+};
+
+canvas.addEventListener('pointerdown', (event) => {
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, distance: 0 };
+});
+
+canvas.addEventListener('pointermove', (event) => {
+    if (drag && drag.id === event.pointerId && (event.buttons || event.pointerType === 'touch')) {
+        const dx = event.clientX - drag.x;
+        const dy = event.clientY - drag.y;
+        drag.x = event.clientX;
+        drag.y = event.clientY;
+        drag.distance += Math.hypot(dx, dy);
+        if (drag.distance > DRAG_THRESHOLD && arcade.state === 'closed') {
+            player.addLook(-dx * 0.006, dy * 0.004);
+        }
+    } else if (event.pointerType === 'mouse' && VideoHandler.active && findVideoAt(event) === VideoHandler.active) {
+        VideoHandler.active.capturePointer();
+    }
+});
+
+canvas.addEventListener('click', (event) => {
+    if (arcade.state !== 'closed' || (drag && drag.distance > DRAG_THRESHOLD)) {
+        return;
+    }
+    const videoHandler = findVideoAt(event);
+    if (!videoHandler) {
+        return;
+    }
+    if (videoHandler === VideoHandler.active) {
+        videoHandler.capturePointer();
+    } else {
+        videoHandler.play();
+    }
+});
+
+// A touch outside the playing video hands control back to the game
+document.addEventListener('pointerdown', (event) => {
+    if (VideoHandler.active && !event.target.closest?.('.video-screen')) {
+        VideoHandler.active.releasePointer();
+    }
+});
+
+//Loading screen, then explore or play. A link ending in #play=<game> goes straight to that game.
+let hasEntered = false;
+let isLoaded = false;
+const getLinkedGame = () => new URLSearchParams(location.hash.slice(1)).get('play');
+
+const enter = (choice) => {
+    hasEntered = true;
+    ui.hideIntro();
+    const linkedGame = getLinkedGame();
+    if (linkedGame) {
+        arcade.prepare(linkedGame);
+    } else if (choice === 'play') {
+        arcade.openMenu();
+    } else {
+        arcade.close();
+        ui.toggleHelp(true);
+        setTimeout(() => ui.toggleHelp(false), 9000);
+    }
+    setTimeout(() => ui.updateSoundLabels(), 300);
+};
+
+const finishLoading = () => {
+    if (isLoaded || !player.model) {
+        return;
+    }
+    isLoaded = true;
+    if (getLinkedGame()) {
+        enter('play');
+    } else {
+        ui.showChoices(enter);
+    }
+};
+
+THREE.DefaultLoadingManager.onProgress = (url, loaded, total) => ui.setProgress(loaded / total);
+THREE.DefaultLoadingManager.onLoad = finishLoading;
+// A single slow or failed file should not keep visitors out.
+const loadingFallback = setInterval(() => {
+    if (performance.now() > 15000) {
+        finishLoading();
+    }
+    if (isLoaded) {
+        clearInterval(loadingFallback);
+    }
+}, 1000);
+
+window.addEventListener('hashchange', () => {
+    if (hasEntered && getLinkedGame()) {
+        arcade.prepare(getLinkedGame());
+    }
+});
+
+onArcadeStateChange('loading');
+player.controlsEnabled = false;
+
+//Timer
+const timer = new THREE.Timer();
+timer.connect(document);
+
+// Lowers the resolution on slow devices until the frame rate is comfortable.
+const frameStats = { frames: 0, seconds: 0, slowPeriods: 0 };
+function adaptResolution(frameTime) {
+    // Such a long frame means a throttled background tab or a loading hitch, not a slow device.
+    if (!hasEntered || frameTime > 0.2) {
+        Object.assign(frameStats, { frames: 0, seconds: 0, slowPeriods: 0 });
+        return;
+    }
+    frameStats.frames++;
+    frameStats.seconds += frameTime;
+    if (frameStats.seconds < 2) {
+        return;
+    }
+    const isSlow = frameStats.frames / frameStats.seconds < 40;
+    const slowPeriods = isSlow ? frameStats.slowPeriods + 1 : 0;
+    Object.assign(frameStats, { frames: 0, seconds: 0, slowPeriods });
+    if (slowPeriods >= 2 && pixelRatio > 0.75) {
+        frameStats.slowPeriods = 0;
+        pixelRatio = Math.max(0.75, pixelRatio - 0.25);
+        renderer.setPixelRatio(pixelRatio);
+    }
+}
+
+function animate( time )
+{
+    timer.update(time);
+    const frameTime = timer.getDelta();
+    const deltaTime = Math.min(frameTime, 0.05);
+    adaptResolution(frameTime);
+
+    arcade.update(deltaTime);
+    if (arcade.render()) {
         return;
     }
 
-    const rect = joystickBase.getBoundingClientRect();
-    const centerX = rect.left + rect.width / 2;
-    const centerY = rect.top + rect.height / 2;
-    const maxRadius = rect.width * 0.35;
-
-    let dx = event.clientX - centerX;
-    let dy = event.clientY - centerY;
-    const distance = Math.hypot(dx, dy);
-
-    if (distance > maxRadius) {
-        const scale = maxRadius / distance;
-        dx *= scale;
-        dy *= scale;
-    }
-
-    const normalizedX = dx / maxRadius;
-    const normalizedY = -dy / maxRadius;
-
-    player.setAnalogInput(normalizedX, normalizedY);
-    joystickKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
-};
-
-if (joystickBase) {
-    joystickBase.addEventListener('pointerdown', (event) => {
-        event.preventDefault();
-        joystickPointerId = event.pointerId;
-        joystickBase.setPointerCapture(event.pointerId);
-        updateJoystick(event);
-    });
-
-    joystickBase.addEventListener('pointermove', (event) => {
-        if (event.pointerId !== joystickPointerId) {
-            return;
-        }
-        event.preventDefault();
-        updateJoystick(event);
-    });
-
-    const endJoystick = (event) => {
-        if (event.pointerId !== joystickPointerId) {
-            return;
-        }
-        event.preventDefault();
-        resetJoystick();
-    };
-
-    joystickBase.addEventListener('pointerup', endJoystick);
-    joystickBase.addEventListener('pointercancel', endJoystick);
-    joystickBase.addEventListener('pointerleave', endJoystick);
-}
-
-if (mobileRunButton) {
-    const setRunPressed = (pressed, event) => {
-        event.preventDefault();
-        player.setAnalogRun(pressed);
-    };
-
-    mobileRunButton.addEventListener('pointerdown', (event) => setRunPressed(true, event));
-    mobileRunButton.addEventListener('pointerup', (event) => setRunPressed(false, event));
-    mobileRunButton.addEventListener('pointercancel', (event) => setRunPressed(false, event));
-    mobileRunButton.addEventListener('pointerleave', (event) => setRunPressed(false, event));
-}
-
-//Timer
-const timer = new THREE.Timer()
-
-function animate( time ) 
-{
-    timer.update(time);
-    const deltaTime = timer.getDelta(); 
-    controls.update();
-    if (player) {
+    if (arcade.state !== 'paused') {
         player.update(deltaTime);
     }
+    interactions.update();
+    portals.update(time * 0.001);
     propsPlacement.update(time * 0.001);
     const angle = time * speed;
     clight1.position.x = Math.cos(angle) * radius;
@@ -642,6 +702,12 @@ function animate( time )
     clight1.position.y = 1 + Math.sin(angle * 2) * 0.5; // Vertical oscillation
     ThreeMeshUI.update();
     renderer.render( scene, camera );
-    css3dRenderer.render( scene, camera );
+    if (VideoHandler.active) {
+        css3dRenderer.render( scene, camera );
+    }
 }
 renderer.setAnimationLoop( animate );
+
+if (import.meta.env.DEV) {
+    window.game = { THREE, scene, camera, renderer, player, collision, arcade, houses, videoHandlers, input };
+}
