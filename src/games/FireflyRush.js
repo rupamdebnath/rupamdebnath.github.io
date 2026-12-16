@@ -75,7 +75,7 @@ export default class FireflyRush {
     }
 
     findSpot(radius, distanceFromPlayer) {
-        const limit = this.collision.boundaryRadius - 2;
+        const limit = this.collision.boundaryRadius - 2; // isFree also keeps them away from the pond
         for (let attempt = 0; attempt < 80; attempt++) {
             const angle = Math.random() * Math.PI * 2;
             const distance = Math.sqrt(Math.random()) * limit;

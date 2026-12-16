@@ -3,16 +3,22 @@ export default class CollisionWorld {
     constructor(boundaryRadius) {
         this.boundaryRadius = boundaryRadius;
         this.colliders = [];
+        this.zones = [];
     }
 
-    // tall: also stops the camera. tag: lets a game remove its own colliders. playerOnly: ignored by sheep.
-    addCircle({ x, z, radius, tall = false, tag = 'world', playerOnly = false }) {
-        this.colliders.push({ type: 'circle', x, z, radius, tall, tag, playerOnly });
+    // Somewhere the player can go but nothing should be placed, like the pond
+    addZone({ x, z, radius }) {
+        this.zones.push({ x, z, radius });
     }
 
-    addBox({ x, z, halfX, halfZ, rotation = 0, tall = false, tag = 'world', playerOnly = false }) {
+    // height: something jumping higher than this passes over it. tall: also stops the camera. tag: lets a game remove its own colliders. playerOnly: ignored by sheep.
+    addCircle({ x, z, radius, height = 1, tall = false, tag = 'world', playerOnly = false }) {
+        this.colliders.push({ type: 'circle', x, z, radius, height: tall ? Infinity : height, tall, tag, playerOnly });
+    }
+
+    addBox({ x, z, halfX, halfZ, rotation = 0, height = 1, tall = false, tag = 'world', playerOnly = false }) {
         this.colliders.push({
-            type: 'box', x, z, halfX, halfZ, tall, tag, playerOnly,
+            type: 'box', x, z, halfX, halfZ, rotation, height: tall ? Infinity : height, tall, tag, playerOnly,
             cos: Math.cos(rotation), sin: Math.sin(rotation)
         });
     }
@@ -23,10 +29,11 @@ export default class CollisionWorld {
 
     // Pushes position out of everything solid, so movement slides along walls.
     // Returns true when the world boundary stopped it.
-    resolve(position, radius, { isPlayer = true } = {}) {
+    // altitude: how far above the ground it is
+    resolve(position, radius, { isPlayer = true, altitude = 0 } = {}) {
         for (let pass = 0; pass < 2; pass++) {
             for (const collider of this.colliders) {
-                if (isPlayer || !collider.playerOnly) {
+                if ((isPlayer || !collider.playerOnly) && altitude < collider.height) {
                     this.pushOut(collider, position, radius);
                 }
             }
@@ -89,6 +96,9 @@ export default class CollisionWorld {
 
     isFree(x, z, radius, { tallOnly = false } = {}) {
         if (!tallOnly && Math.hypot(x, z) > this.boundaryRadius - radius) {
+            return false;
+        }
+        if (!tallOnly && this.zones.some((zone) => Math.hypot(x - zone.x, z - zone.z) < zone.radius + radius)) {
             return false;
         }
         return this.colliders.every((collider) => {

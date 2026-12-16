@@ -1,8 +1,14 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import createSwimClip from './createSwimClip.js';
 
 const PLAYER_RADIUS = 0.45;
-const GROUND_Y = -0.1;
+const PAW_DEPTH = 0.05; // how far the paws sink into the grass
+const SWIM_DRAFT = 0.4; // how much of the body is under water when swimming
+const SWIM_PACE = 0.5;
+const GRAVITY = 17;
+const JUMP_SPEED = 6.4;
+const STRIDE = 0.45;
 const DEAD_ZONE = 0.08;
 const TURN_SPEED = 3;
 const CAMERA_OFFSET = new THREE.Vector3(0, 2, -3);
@@ -18,12 +24,16 @@ export default class PlayerController {
         this.walkAction = null;
         this.runAction = null;
         this.idleAction = null;
+        this.swimAction = null;
         this.idleDelay = 2;
         this.idleTimer = 0;
 
         this.input = options.input;
         this.collision = options.collision;
+        this.terrain = options.terrain;
         this.onBoundary = options.onBoundary || (() => {});
+        this.onSplash = () => {}; // (impact speed) when it falls or walks into the water
+        this.onStep = () => {}; // (x, z, heading) every stride on dry land
         this.walkSpeed = options.walkSpeed ?? 2.6;
         this.runSpeed = options.runSpeed ?? 6;
 
@@ -33,6 +43,13 @@ export default class PlayerController {
 
         this.speed = 0;
         this.turnSpeed = 0;
+        this.isAirborne = false;
+        this.isSwimming = false;
+        this.verticalSpeed = 0;
+        this.altitude = 0;
+        this.swimBlend = 0;
+        this.strideDistance = 0;
+        this.clock = 0;
         this.look = { yaw: 0, pitch: 0 };
         this.cameraSnap = true;
         this.focus = null;
@@ -124,6 +141,7 @@ export default class PlayerController {
         this.loader.load(path, (gltf) => {
             this.gltf = gltf;
             this.model = gltf.scene;
+            this.model.rotation.order = 'YXZ'; // turn first, then tilt
             this.model.traverse((child) => {
                 child.castShadow = child.isMesh;
             });
@@ -137,7 +155,8 @@ export default class PlayerController {
             this.idleAction = this.mixer.clipAction(idle);
             this.walkAction = this.mixer.clipAction(walk);
             this.runAction = this.mixer.clipAction(run);
-            [this.idleAction, this.walkAction, this.runAction].forEach((action) => {
+            this.swimAction = this.mixer.clipAction(createSwimClip(this.model, walk));
+            [this.idleAction, this.walkAction, this.runAction, this.swimAction].forEach((action) => {
                 action.setEffectiveWeight(0);
                 action.play();
             });
@@ -150,14 +169,34 @@ export default class PlayerController {
     }
 
     teleport(x, z, rotation) {
-        this.model.position.set(x, GROUND_Y, z);
-        this.model.rotation.y = rotation;
+        this.model.position.set(x, this.getSupport(x, z).y, z);
+        this.model.rotation.set(0, rotation, 0);
+        this.isAirborne = false;
+        this.isSwimming = false;
+        this.verticalSpeed = 0;
+        this.altitude = 0;
         this.speed = 0;
         this.turnSpeed = 0;
         this.look.yaw = 0;
         this.look.pitch = 0;
         this.focus = null;
         this.cameraSnap = true;
+    }
+
+    // What carries the player at this spot: the ground, or the water once it is too deep to stand
+    getSupport(x, z) {
+        const ground = this.terrain.heightAt(x, z) - PAW_DEPTH;
+        const floating = this.terrain.waterLevel - SWIM_DRAFT;
+        return floating > ground ? { y: floating, isWater: true } : { y: ground, isWater: false };
+    }
+
+    jump(speed = JUMP_SPEED) {
+        if (this.isSwimming || (this.isAirborne && this.verticalSpeed > 0)) {
+            return false;
+        }
+        this.isAirborne = true;
+        this.verticalSpeed = speed;
+        return true;
     }
 
     // Dragging looks around the player; moving swings the camera back behind it.
@@ -182,22 +221,74 @@ export default class PlayerController {
 
         // 1. Movement & rotation
         const isRunRequested = this.alwaysRun || this.input.isHeld('run');
-        const maxSpeed = isRunRequested ? this.runSpeed : this.walkSpeed;
+        const maxSpeed = (isRunRequested ? this.runSpeed : this.walkSpeed) * (this.isSwimming ? SWIM_PACE : 1);
         const targetSpeed = forwardInput * maxSpeed * (forwardInput < 0 ? 0.5 : 1);
         this.speed = damp(this.speed, targetSpeed, 10, deltaTime);
         this.turnSpeed = damp(this.turnSpeed, turnInput * TURN_SPEED, 14, deltaTime);
 
         this.model.rotation.y += this.turnSpeed * deltaTime;
-        this.model.translateZ(this.speed * deltaTime);
-        const hitBoundary = this.collision.resolve(this.model.position, PLAYER_RADIUS);
+        this.model.position.x += Math.sin(this.model.rotation.y) * this.speed * deltaTime;
+        this.model.position.z += Math.cos(this.model.rotation.y) * this.speed * deltaTime;
+        const hitBoundary = this.collision.resolve(this.model.position, PLAYER_RADIUS, { altitude: this.altitude });
         if (hitBoundary && forwardInput !== 0) {
             this.onBoundary();
         }
 
         const isMoving = forwardInput !== 0 || turnInput !== 0;
+        this.updateHeight(deltaTime);
+        this.updateStride(deltaTime);
         this.updateAnimation(deltaTime, isMoving);
-        this.updateMovementAudio(isMoving, isMoving && isRunRequested);
+        const isOnFoot = !this.isAirborne && !this.isSwimming;
+        this.updateMovementAudio(isMoving && isOnFoot, isMoving && isRunRequested);
         this.updateCamera(deltaTime, isMoving);
+    }
+
+    updateHeight(deltaTime) {
+        const { position, rotation } = this.model;
+        const { x, z } = position;
+        const support = this.getSupport(x, z);
+        this.clock += deltaTime;
+
+        if (this.isAirborne) {
+            this.verticalSpeed -= GRAVITY * deltaTime;
+            position.y += this.verticalSpeed * deltaTime;
+            if (position.y <= support.y && this.verticalSpeed < 0) {
+                position.y = support.y;
+                this.isAirborne = false;
+                if (support.isWater) {
+                    this.onSplash(-this.verticalSpeed);
+                }
+                this.verticalSpeed = 0;
+            }
+        } else {
+            if (support.isWater && !this.isSwimming) {
+                this.onSplash(Math.abs(this.speed) * 0.6);
+            }
+            const bob = support.isWater ? Math.sin(this.clock * 3.2) * 0.02 : 0;
+            position.y = THREE.MathUtils.damp(position.y, support.y + bob, 16, deltaTime);
+        }
+        this.isSwimming = support.isWater && !this.isAirborne;
+        this.altitude = this.isAirborne ? Math.max(0, position.y - support.y) : 0;
+
+        // Lean into slopes, jumps and the swimming position
+        const sin = Math.sin(rotation.y) * 0.4;
+        const cos = Math.cos(rotation.y) * 0.4;
+        const slope = (this.getSupport(x - sin, z - cos).y - this.getSupport(x + sin, z + cos).y) / 0.8;
+        let tilt = Math.atan(slope);
+        if (this.isAirborne) tilt = THREE.MathUtils.clamp(-this.verticalSpeed * 0.06, -0.45, 0.4);
+        if (this.isSwimming) tilt = -0.16;
+        rotation.x = THREE.MathUtils.damp(rotation.x, tilt, 9, deltaTime);
+    }
+
+    updateStride(deltaTime) {
+        if (this.isAirborne || this.isSwimming) {
+            return;
+        }
+        this.strideDistance += Math.abs(this.speed) * deltaTime;
+        if (this.strideDistance >= STRIDE) {
+            this.strideDistance = 0;
+            this.onStep(this.model.position.x, this.model.position.z, this.model.rotation.y);
+        }
     }
 
     updateAnimation(deltaTime, isMoving) {
@@ -214,13 +305,18 @@ export default class PlayerController {
         const blend = (action, weight) => {
             action.setEffectiveWeight(damp(action.getEffectiveWeight(), weight, 12, deltaTime));
         };
-        blend(this.idleAction, 1 - moveWeight);
-        blend(this.walkAction, moveWeight * (1 - runWeight));
-        blend(this.runAction, moveWeight * runWeight);
+        const swimWeight = this.isSwimming ? 1 : 0;
+        const landWeight = 1 - swimWeight;
+        const jumpWeight = this.isAirborne ? 1 : 0; // a stretched running pose works for leaping
+        blend(this.swimAction, swimWeight);
+        blend(this.idleAction, landWeight * (1 - moveWeight) * (1 - jumpWeight));
+        blend(this.walkAction, landWeight * moveWeight * (1 - runWeight) * (1 - jumpWeight));
+        blend(this.runAction, landWeight * Math.max(moveWeight * runWeight, jumpWeight));
 
         const direction = this.speed < -0.05 ? -1 : 1;
         this.walkAction.timeScale = direction * Math.max(0.5, pace / 2);
-        this.runAction.timeScale = direction * Math.pow(Math.max(1, pace / 4), 0.7);
+        this.runAction.timeScale = this.isAirborne ? 0.25 : direction * Math.pow(Math.max(1, pace / 4), 0.7);
+        this.swimAction.timeScale = 0.55 + Math.min(1, pace / 3) * 0.75; // treading water when still
         this.mixer.update(deltaTime);
     }
 

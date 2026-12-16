@@ -7,22 +7,24 @@ const GROUND_Y = -0.1;
 
 // The visible edge of the world: a fence at the boundary and thick forest behind it.
 export default class ForestEdge {
-    constructor(scene, boundaryRadius, floor) {
+    constructor(scene, boundaryRadius, floor, pond) {
         this.scene = scene;
         this.radius = boundaryRadius;
         this.groups = [];
-        this.createOuterGround(floor);
+        this.createOuterGround(floor, pond);
         this.ready = this.plant();
     }
 
     // Continues the grass past the faded rim of the floor so there is no hole in the world.
-    createOuterGround(floor) {
-        const radius = 110;
-        const geometry = new THREE.CircleGeometry(radius, 48);
-        const uv = geometry.attributes.uv;
-        const tiling = (radius * 2) / floor.geometry.parameters.width;
+    createOuterGround(floor, pond) {
+        const shape = new THREE.Shape().absarc(0, 0, 110, 0, Math.PI * 2);
+        // It lies just under the floor, so it needs a hole where the pond goes deeper.
+        shape.holes.push(new THREE.Path().absarc(pond.x, -pond.z, pond.radius * 1.3, 0, Math.PI * 2));
+        const geometry = new THREE.ShapeGeometry(shape, 48);
+        const { position, uv } = geometry.attributes;
+        const { width } = floor.geometry.parameters;
         for (let i = 0; i < uv.count; i++) {
-            uv.setXY(i, uv.getX(i) * tiling, uv.getY(i) * tiling);
+            uv.setXY(i, position.getX(i) / width + 0.5, position.getY(i) / width + 0.5);
         }
 
         // Lambert, because the low sun would put a bright glare on a shiny material out here.

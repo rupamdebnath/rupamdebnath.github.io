@@ -4,6 +4,7 @@
     "build": "vite build"
   },
   "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
     "three": "^0.183.2",
     "three-mesh-ui": "^6.5.4",
     "vite": "^8.0.0"

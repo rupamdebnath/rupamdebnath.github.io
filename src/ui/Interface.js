@@ -76,13 +76,13 @@ export default class Interface {
         this.help = createElement('controls-helper', `
             <div class="for-keys">
                 <p><b>W A S D</b> or arrows to move the fox</p>
-                <p><b>Shift</b> to sprint</p>
+                <p><b>Shift</b> to sprint, <b>Space</b> to jump</p>
                 <p><b>E</b> to use what is next to you</p>
                 <p><b>Drag</b> with the mouse to look around</p>
                 <p><b>Click</b> blue buttons and video screens</p>
             </div>
             <div class="for-touch">
-                <p><b>Joystick</b> to move the fox, <b>Run</b> to sprint</p>
+                <p><b>Joystick</b> to move the fox, <b>Run</b> and <b>Jump</b></p>
                 <p><b>Drag</b> anywhere else to look around</p>
                 <p><b>Tap</b> blue buttons and video screens</p>
             </div>
@@ -245,7 +245,8 @@ export default class Interface {
         }
         this.touchControls.hidden = !usesJoystick;
         this.runButton.hidden = !isExploring; // games always run
-        this.actionButton.hidden = !info?.actionLabel;
-        this.actionButton.textContent = info?.actionLabel || '';
+        const actionLabel = isExploring ? 'Jump' : info?.actionLabel;
+        this.actionButton.hidden = !actionLabel;
+        this.actionButton.textContent = actionLabel || '';
     }
 }
