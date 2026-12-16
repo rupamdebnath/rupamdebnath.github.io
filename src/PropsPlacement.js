@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import ModelHandler from './ModelHandler.js';
 import FireHandler from './FireHandler.js';
 import { getFootprint } from './world/props.js';
@@ -21,7 +22,7 @@ const PROPS = [
     { file: 'TreeStump3', position: [20, 9, -30], tall: true },
     { file: 'TreeStump4', position: [0, 12.8, -38], tall: true },
     { file: 'Log1', position: [10, 6.5, 3] },
-    { file: 'Log2', position: [-10, 6.5, 4] },
+    { file: 'Log2', at: [-10.8, 11.4] }, // beside the video screen at (-10, 15), not in front of it
     { file: 'Log3', at: [23, -22] },
     { file: 'Log4', at: [10.5, -30] },
     { file: 'Log5', at: [-25, -14] }
@@ -57,6 +58,7 @@ export default class PropsPlacement {
             z: (min.z + max.z) / 2,
             halfX: (max.x - min.x) / 2,
             halfZ: (max.z - min.z) / 2,
+            height: new THREE.Box3().setFromObject(model).max.y - GROUND_Y - 0.25,
             tall
         });
 

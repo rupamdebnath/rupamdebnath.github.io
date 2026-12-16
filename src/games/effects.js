@@ -33,7 +33,7 @@ export function createGlow(color, size) {
 
 // A pool of sparks: burst(position, color) throws a handful that fade out.
 export class Sparks {
-    constructor(scene, count = 120) {
+    constructor(scene, count = 120, { size = 0.35, additive = true } = {}) {
         this.scene = scene;
         this.count = count;
         this.next = 0;
@@ -44,8 +44,8 @@ export class Sparks {
         this.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
         this.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
         this.points = new THREE.Points(this.geometry, new THREE.PointsMaterial({
-            map: getGlowTexture(), size: 0.35, vertexColors: true, transparent: true, depthWrite: false,
-            blending: THREE.AdditiveBlending, fog: false
+            map: getGlowTexture(), size, vertexColors: true, transparent: true, depthWrite: false,
+            blending: THREE.AdditiveBlending, opacity: additive ? 1 : 0.6, fog: false
         }));
         this.points.frustumCulled = false;
         scene.add(this.points);

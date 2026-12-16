@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { loadProp, createInstances, disposeInstances } from '../world/props.js';
+import { colored } from '../world/lowpoly.js';
 import { Sparks, createGlow, formatTime } from './effects.js';
 
 const ROUND_SECONDS = 90;
@@ -23,16 +24,6 @@ const GATE_HALF_ANGLE = 0.6;
 const FENCE_LENGTH = 1.9;
 const TAG = 'shepherd';
 const COLOR = '#8fe3a2';
-
-const colored = (geometry, color) => {
-    const flat = geometry.index ? geometry.toNonIndexed() : geometry;
-    const { count } = flat.attributes.position;
-    const { r, g, b } = new THREE.Color(color);
-    const colors = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) colors.set([r, g, b], i * 3);
-    flat.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    return flat;
-};
 
 function createSheepGeometry() {
     const wool = '#f1ede2';

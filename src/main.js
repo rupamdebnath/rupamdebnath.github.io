@@ -21,6 +21,12 @@ import ForestEdge from './world/ForestEdge.js';
 import Interactions from './world/Interactions.js';
 import Arcade, { GAMES } from './games/Arcade.js';
 import Portals from './games/Portals.js';
+import Terrain from './world/Terrain.js';
+import Pond from './world/Pond.js';
+import Birds from './world/Birds.js';
+import PawPrints from './world/PawPrints.js';
+import Mushrooms from './world/Mushrooms.js';
+import Playground from './world/Playground.js';
 
 // How far from the centre the player can walk. The fence and the thick forest start right behind it.
 const FOREST_RADIUS = 35;
@@ -80,7 +86,7 @@ floorDisplacementTexture.wrapT = THREE.RepeatWrapping;
 
 //Floor
 const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(100, 100, 100, 100),
+    new THREE.PlaneGeometry(100, 100, 160, 160),
     new THREE.MeshStandardMaterial({ 
         alphaMap: floorAlphaTexture,
         transparent: true,
@@ -98,7 +104,12 @@ const floor = new THREE.Mesh(
 scene.add(floor);
 floor.rotation.x = - Math.PI * 0.5; 
 
-const forestEdge = new ForestEdge(scene, FOREST_RADIUS, floor);
+floor.renderOrder = -1; // see-through at its rim, so it has to be drawn before the pond's water
+
+const terrain = new Terrain(floor);
+const forestEdge = new ForestEdge(scene, FOREST_RADIUS, floor, terrain.pond);
+const pond = new Pond(scene, terrain, collision);
+collision.addZone(terrain.pond);
 
 //PropsPlacement
 const propsPlacement = new PropsPlacement(scene, collision);
@@ -461,6 +472,7 @@ function disposeScene() {
     arcade.dispose();
     player.dispose();
     forestEdge.dispose();
+    [playground, pond, birds, pawPrints, mushrooms].forEach((part) => part?.dispose());
     propsPlacement.dispose();
     audioHandler.dispose();
     videoHandlers.forEach((videoHandler) => videoHandler.dispose());
@@ -486,6 +498,7 @@ const player = new PlayerController(scene, camera, './models/Fox.glb', (model) =
 }, {
     input,
     collision,
+    terrain,
     onBoundary: () => ui.showNotice('The forest is too thick to go any further.'),
     audioHandler,
     walkSoundPath: './audio/walk.mp3',
@@ -512,6 +525,54 @@ const arcade = new Arcade({
     onStateChange: onArcadeStateChange
 });
 ui.gamesButton.addEventListener('click', () => arcade.openMenu());
+
+//Things that react to the player
+const pawPrints = new PawPrints(scene, terrain);
+const birds = new Birds(scene, terrain, { onTakeOff: () => arcade.sfx.flutter() });
+const mushrooms = new Mushrooms(scene, terrain, { onBounce: () => arcade.sfx.boing() });
+let playground = null; // arrives a moment after the forest, see startPlayground
+
+player.onStep = (x, z, heading) => pawPrints.step(x, z, heading);
+player.onSplash = (impact) => {
+    const strength = Math.min(1, impact / 7);
+    pond.splash(player.position.x, player.position.z, strength);
+    arcade.sfx.splash(strength);
+};
+input.onAction((action) => {
+    if (action === 'action' && arcade.state === 'closed' && player.model && player.jump()) {
+        arcade.sfx.jump();
+    }
+});
+
+async function startPlayground() {
+    try {
+        playground = await Playground.create({
+            scene, terrain, collision, pond, player,
+            sfx: arcade.sfx,
+            notify: (text) => ui.showNotice(text, 2)
+        });
+    } catch (error) {
+        console.warn('The physics toys could not be loaded:', error); // the rest of the forest works without them
+    }
+}
+
+// Rings on the water while swimming
+let paddleTimer = 0;
+function updateSwimming(deltaTime) {
+    if (!player.isSwimming) {
+        return;
+    }
+    pawPrints.getWet();
+    paddleTimer -= deltaTime;
+    if (paddleTimer <= 0) {
+        const pace = Math.abs(player.speed) + Math.abs(player.turnSpeed) * 0.3;
+        paddleTimer = pace > 0.3 ? 0.32 : 0.9;
+        pond.ripple(player.position.x, player.position.z, Math.min(0.75, 0.25 + pace * 0.2));
+        if (pace > 0.3) {
+            arcade.sfx.paddle();
+        }
+    }
+}
 
 //Things the player can use with E
 portals.portals.forEach(({ info, x, z }) => {
@@ -623,6 +684,7 @@ const finishLoading = () => {
         return;
     }
     isLoaded = true;
+    startPlayground();
     if (getLinkedGame()) {
         enter('play');
     } else {
@@ -678,6 +740,16 @@ function adaptResolution(frameTime) {
     }
 }
 
+function updateForest(deltaTime) {
+    player.update(deltaTime);
+    mushrooms.update(deltaTime, player);
+    updateSwimming(deltaTime);
+    playground?.update(deltaTime);
+    pond.update(deltaTime, player.position);
+    birds.update(deltaTime, player.position);
+    pawPrints.update(deltaTime);
+}
+
 function animate( time )
 {
     timer.update(time);
@@ -690,8 +762,8 @@ function animate( time )
         return;
     }
 
-    if (arcade.state !== 'paused') {
-        player.update(deltaTime);
+    if (player.model && arcade.state !== 'paused') {
+        updateForest(deltaTime);
     }
     interactions.update();
     portals.update(time * 0.001);
@@ -709,5 +781,5 @@ function animate( time )
 renderer.setAnimationLoop( animate );
 
 if (import.meta.env.DEV) {
-    window.game = { THREE, scene, camera, renderer, player, collision, arcade, houses, videoHandlers, input };
+    window.game = { THREE, scene, camera, renderer, player, collision, arcade, houses, videoHandlers, input, pond, birds, mushrooms, pawPrints, terrain, updateForest, get playground() { return playground; } };
 }

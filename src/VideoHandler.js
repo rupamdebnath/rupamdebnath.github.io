@@ -94,7 +94,7 @@ export default class VideoHandler {
         this.scene.add(this.screen);
 
         this.collision?.addBox({
-            x: position.x, z: position.z, halfX: worldWidth / 2, halfZ: 0.1, rotation: rotationY
+            x: position.x, z: position.z, halfX: worldWidth / 2, halfZ: 0.1, rotation: rotationY, height: 4
         });
 
         return this.screen;
