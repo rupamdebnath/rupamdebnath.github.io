@@ -137,7 +137,8 @@ scene.add(floor);
 floor.rotation.x = - Math.PI * 0.5; 
 
 //PropsPlacement
-new PropsPlacement(scene);
+//new PropsPlacement(scene);
+const propsPlacement = new PropsPlacement(scene);
 
 //Light
 const ambientLight = new THREE.AmbientLight('#86cdff', 0.275); // White light, full intensity
@@ -518,6 +519,7 @@ function disposeScene() {
     if (player && typeof player.dispose === 'function') {
         player.dispose();
     }
+    propsPlacement.dispose();
     audioHandler.dispose();
     videoHandler.dispose();
     renderer.dispose();
@@ -633,6 +635,7 @@ function animate( time )
     if (player) {
         player.update(deltaTime);
     }
+    propsPlacement.update(time * 0.001);
     const angle = time * speed;
     clight1.position.x = Math.cos(angle) * radius;
     clight1.position.z = Math.sin(angle) * radius;

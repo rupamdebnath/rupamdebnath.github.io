@@ -1,15 +1,17 @@
 import * as THREE from 'three';
-//import GUI from 'lil-gui';
+import GUI from 'lil-gui';
 import ModelHandler from './ModelHandler.js';
+import FireHandler from './FireHandler.js';
 
 export default class PropsPlacement {
     constructor(scene) {
         this.scene = scene;
+        this.fireHandler = new FireHandler(scene);
         this.loadProps();
     }
 
     loadProps() {
-        //const gui = new GUI();
+        const gui = new GUI();
         //Props
         const fence1 = new ModelHandler(this.scene, './models/props/Fence1.glb', (model) => {
             model.position.set(2, -2.2, 2.5);
@@ -24,6 +26,7 @@ export default class PropsPlacement {
         const campfire = new ModelHandler(this.scene, './models/props/Campfire1.glb', (model) => {
             model.position.set(4.3, -3, 6.5);
             model.scale.setScalar(0.1);
+            this.fireHandler.attachToCampfire(model);
         });
 
         const tree1 = new ModelHandler(this.scene, './models/props/Thintree1.glb', (model) => {
@@ -104,5 +107,13 @@ export default class PropsPlacement {
             model.position.set(0, 12.8, -38);
             model.scale.setScalar(0.1);
         });
+    }
+
+    update(elapsedTimeSeconds) {
+        this.fireHandler.update(elapsedTimeSeconds);
+    }
+
+    dispose() {
+        this.fireHandler.dispose();
     }
 }
