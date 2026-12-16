@@ -1,3 +1,5 @@
+@import './ui/games.css';
+
 * {
     margin: 0;
     padding: 0;
@@ -7,27 +9,28 @@ html,
 body
 {
     overflow: hidden;
+    background: #0b141f;
+    overscroll-behavior: none;
 }
 
 .webgl {
     position: fixed;
     top: 0;
     left: 0;
+    z-index: 2;
     outline: none;
+    touch-action: none;
 }
 
 .css3d-layer {
     position: fixed;
     inset: 0;
-    z-index: 5;
+    z-index: 1; /* behind the canvas, see VideoHandler */
     pointer-events: none;
 }
 
 .video-screen {
     background: #000;
-    border: 2px solid rgba(255, 255, 255, 0.25);
-    border-radius: 10px;
-    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
     overflow: hidden;
     pointer-events: auto;
 }
@@ -41,47 +44,16 @@ body
 
 .controls-helper {
     position: fixed;
-    top: 16px;
-    left: 16px;
+    top: calc(64px + env(safe-area-inset-top));
+    left: calc(12px + env(safe-area-inset-left));
     z-index: 10;
-    max-width: 320px;
-    padding: 12px 14px;
+    max-width: min(340px, calc(100vw - 24px));
+    padding: 12px 16px;
     border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    background: rgba(10, 18, 28, 0.72);
-    color: #f1f6ff;
-    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-    line-height: 1.45;
-    backdrop-filter: blur(4px);
-    pointer-events: auto;
-}
-
-.controls-helper h3 {
-    margin: 0 0 6px;
-    font-size: 15px;
-    font-weight: 700;
-}
-
-.controls-helper p {
-    margin: 0;
-    font-size: 13px;
-}
-
-.controls-music-toggle {
-    margin-top: 10px;
-    width: 100%;
-    border: 1px solid rgba(255, 255, 255, 0.3);
-    border-radius: 8px;
-    background: rgba(122, 188, 255, 0.18);
-    color: #eaf2ff;
-    padding: 7px 10px;
-    cursor: pointer;
-    font-size: 13px;
-    font-weight: 600;
-}
-
-.controls-music-toggle:hover {
-    background: rgba(122, 188, 255, 0.28);
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--text);
+    font: 400 15px/1.6 var(--ui-font);
 }
 
 .mobile-controls {
@@ -91,12 +63,13 @@ body
     bottom: 16px;
     z-index: 30;
     display: none;
+    touch-action: none;
     justify-content: space-between;
     align-items: flex-end;
     pointer-events: none;
 }
 
-.mobile-controls.is-visible {
+.is-touch .mobile-controls {
     display: flex;
 }
 
@@ -112,9 +85,18 @@ body
     position: relative;
 }
 
+.mobile-buttons {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
 .mobile-btn {
+    width: 92px;
+    height: 92px;
+    border-radius: 50%;
+    pointer-events: auto;
     border: 1px solid rgba(255, 255, 255, 0.28);
-    border-radius: 14px;
     background: rgba(14, 24, 36, 0.72);
     color: #eaf2ff;
     font-size: 14px;
@@ -142,23 +124,10 @@ body
     pointer-events: none;
 }
 
-.mobile-btn-run {
-    width: 92px;
-    height: 92px;
-    border-radius: 50%;
-    pointer-events: auto;
-}
-
-@media (hover: none) and (pointer: coarse) {
-    .mobile-controls {
-        display: flex;
-    }
-}
-
 .contact-overlay {
     position: fixed;
     inset: 0;
-    z-index: 20;
+    z-index: 48;
     display: none;
     align-items: center;
     justify-content: center;
@@ -177,7 +146,7 @@ body
     border: 1px solid rgba(255, 255, 255, 0.22);
     background: rgba(11, 22, 36, 0.95);
     color: #eaf2ff;
-    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    font-family: var(--ui-font);
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -191,16 +160,5 @@ body
 .contact-overlay-card a {
     color: #7fc0ff;
     text-decoration: underline;
-    font-size: 14px;
-}
-
-.contact-overlay-close {
-    align-self: flex-end;
-    border: 1px solid rgba(255, 255, 255, 0.25);
-    border-radius: 8px;
-    background: rgba(255, 255, 255, 0.08);
-    color: #eaf2ff;
-    padding: 6px 10px;
-    cursor: pointer;
-    font-size: 13px;
+    font-size: 17px;
 }

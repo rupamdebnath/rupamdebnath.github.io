@@ -12,6 +12,7 @@ export default class AudioHandler {
         this.backgroundMusic = null;
         this.doorSound = null;
         this.userGestureStarted = false;
+        this.effectsMuted = false;
     }
 
     load(path) {
@@ -40,11 +41,12 @@ export default class AudioHandler {
             console.log('Background music loaded successfully');
             
             if (autoplay) {
+                // Browsers block sound until the visitor interacts, and resume() would wait until then.
                 if (this.listener.context.state === 'suspended') {
-                    console.log('Audio context suspended, attempting to resume...');
-                    await this.listener.context.resume();
+                    this._setupUserGestureStart();
+                    return this.backgroundMusic;
                 }
-                
+
                 try {
                     this.backgroundMusic.play();
                     console.log('Background music started automatically');
@@ -63,7 +65,12 @@ export default class AudioHandler {
     }
 
     _setupUserGestureStart() {
+        const events = ['click', 'keydown', 'touchend'];
         const startMusic = () => {
+            events.forEach((name) => window.removeEventListener(name, startMusic));
+            if (this.musicStoppedByUser) {
+                return;
+            }
             if (this.listener.context.state === 'suspended') {
                 this.listener.context.resume();
             }
@@ -74,9 +81,7 @@ export default class AudioHandler {
             this.userGestureStarted = true;
         };
         
-        window.addEventListener('click', startMusic, { once: true });
-        window.addEventListener('keydown', startMusic, { once: true });
-        window.addEventListener('touchstart', startMusic, { once: true });
+        events.forEach((name) => window.addEventListener(name, startMusic));
     }
 
     stopBackgroundMusic() {
@@ -109,10 +114,12 @@ export default class AudioHandler {
         }
 
         if (this.backgroundMusic.isPlaying) {
+            this.musicStoppedByUser = true;
             this.backgroundMusic.stop();
             return false;
         }
 
+        this.musicStoppedByUser = false;
         return this.playBackgroundMusic();
     }
 
@@ -147,6 +154,9 @@ export default class AudioHandler {
     }
 
     playDoorSound() {
+        if (this.effectsMuted) {
+            return;
+        }
         if (!this.doorSound) {
             console.warn('Door sound not loaded yet');
             return;

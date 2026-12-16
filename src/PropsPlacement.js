@@ -1,108 +1,75 @@
-import * as THREE from 'three';
-//import GUI from 'lil-gui';
 import ModelHandler from './ModelHandler.js';
+import FireHandler from './FireHandler.js';
+import { getFootprint } from './world/props.js';
+
+const GROUND_Y = -0.1;
+
+// position: raw offset of the exported model. at: [x, z] of its base, snapped to the ground.
+// tall: trees, which also keep the camera out of their trunk.
+const PROPS = [
+    { file: 'Fence1', position: [2, -2.2, 2.5] },
+    { file: 'Fence2', position: [0, -3.5, 14] },
+    { file: 'Campfire1', position: [4.3, -3, 6.5], fire: true },
+    { file: 'Thintree1', position: [-20.5, 6, 4.8], tall: true },
+    { file: 'Thintree2', position: [20.5, -17, 16], tall: true },
+    { file: 'Pinetree1', position: [10.5, 6, 16], tall: true },
+    { file: 'Pinetree2', position: [-25.5, 8, -16], tall: true },
+    { file: 'Pinetree3', position: [25, 9, -16], tall: true },
+    { file: 'Pinetree4', position: [42, 8.8, -20], tall: true },
+    { file: 'TreeStump1', position: [5, 6.7, 5] },
+    { file: 'TreeStump2', position: [-5, 6.6, 2] },
+    { file: 'TreeStump3', position: [20, 9, -30], tall: true },
+    { file: 'TreeStump4', position: [0, 12.8, -38], tall: true },
+    { file: 'Log1', position: [10, 6.5, 3] },
+    { file: 'Log2', position: [-10, 6.5, 4] },
+    { file: 'Log3', at: [23, -22] },
+    { file: 'Log4', at: [10.5, -30] },
+    { file: 'Log5', at: [-25, -14] }
+];
 
 export default class PropsPlacement {
-    constructor(scene) {
+    constructor(scene, collision) {
         this.scene = scene;
+        this.collision = collision;
+        this.fireHandler = new FireHandler(scene);
         this.loadProps();
     }
 
     loadProps() {
-        //const gui = new GUI();
-        //Props
-        const fence1 = new ModelHandler(this.scene, './models/props/Fence1.glb', (model) => {
-            model.position.set(2, -2.2, 2.5);
-            model.scale.setScalar(0.1);
+        PROPS.forEach((prop) => {
+            new ModelHandler(this.scene, `./models/props/${prop.file}.glb`, (model) => this.place(model, prop));
+        });
+    }
+
+    place(model, { position, at, tall = false, fire = false }) {
+        model.scale.setScalar(0.1);
+
+        if (at) {
+            const { min, max } = getFootprint(model);
+            model.position.set(at[0] - (min.x + max.x) / 2, GROUND_Y - min.y, at[1] - (min.z + max.z) / 2);
+        } else {
+            model.position.set(...position);
+        }
+
+        const { min, max } = getFootprint(model);
+        this.collision.addBox({
+            x: (min.x + max.x) / 2,
+            z: (min.z + max.z) / 2,
+            halfX: (max.x - min.x) / 2,
+            halfZ: (max.z - min.z) / 2,
+            tall
         });
 
-        const fence2 = new ModelHandler(this.scene, './models/props/Fence2.glb', (model) => {
-            model.position.set(0, -3.5, 14);
-            model.scale.setScalar(0.1);
-        });
+        if (fire) {
+            this.fireHandler.attachToCampfire(model);
+        }
+    }
 
-        const campfire = new ModelHandler(this.scene, './models/props/Campfire1.glb', (model) => {
-            model.position.set(4.3, -3, 6.5);
-            model.scale.setScalar(0.1);
-        });
+    update(elapsedTimeSeconds) {
+        this.fireHandler.update(elapsedTimeSeconds);
+    }
 
-        const tree1 = new ModelHandler(this.scene, './models/props/Thintree1.glb', (model) => {
-            model.position.set(-20.5, 6, 4.8);
-            model.scale.setScalar(0.1);
-        });
-
-        const tree2 = new ModelHandler(this.scene, './models/props/Thintree2.glb', (model) => {
-            model.position.set(20.5, -17, 16);
-            model.scale.setScalar(0.1);
-        });
-
-        const tree3 = new ModelHandler(this.scene, './models/props/Pinetree1.glb', (model) => {
-            model.position.set(10.5, 6, 16);
-            model.scale.setScalar(0.1);
-        });
-
-        const tree4 = new ModelHandler(this.scene, './models/props/Pinetree2.glb', (model) => {
-            model.position.set(-25.5, 8, -16);
-            model.scale.setScalar(0.1);
-        });
-
-        const tree5 = new ModelHandler(this.scene, './models/props/Pinetree3.glb', (model) => {
-            model.position.set(25, 9, -16);
-            model.scale.setScalar(0.1);
-            /*
-            gui.add(model.position, 'x', -100, 100, 0.1).name('Fence X');
-            gui.add(model.position, 'y', -100, 100, 0.1).name('Fence Y');
-            gui.add(model.position, 'z', -100, 100, 0.1).name('Fence Z');*/
-        });
-
-        const tree6 = new ModelHandler(this.scene, './models/props/Pinetree4.glb', (model) => {
-            model.position.set(42, 8.8, -20);
-            model.scale.setScalar(0.1);
-        });
-
-        const stump1 = new ModelHandler(this.scene, './models/props/TreeStump1.glb', (model) => {
-            model.position.set(5, 6.7, 5);
-            model.scale.setScalar(0.1);
-        });
-
-        const stump2 = new ModelHandler(this.scene, './models/props/TreeStump2.glb', (model) => {
-            model.position.set(-5, 6.6, 2);
-            model.scale.setScalar(0.1);
-        });
-
-        const stump3 = new ModelHandler(this.scene, './models/props/TreeStump3.glb', (model) => {
-            model.position.set(20, 9, -30);
-            model.scale.setScalar(0.1);
-        });
-
-        const stump4 = new ModelHandler(this.scene, './models/props/TreeStump4.glb', (model) => {
-            model.position.set(0, 12.8, -38);
-            model.scale.setScalar(0.1);
-        });
-
-        const log1 = new ModelHandler(this.scene, './models/props/Log1.glb', (model) => {
-            model.position.set(10, 6.5, 3);
-            model.scale.setScalar(0.1);
-        });
-
-        const log2 = new ModelHandler(this.scene, './models/props/Log2.glb', (model) => {
-            model.position.set(-10, 6.5, 4);
-            model.scale.setScalar(0.1);
-        });
-
-        const log3 = new ModelHandler(this.scene, './models/props/Log3.glb', (model) => {
-            model.position.set(20, 9, -30);
-            model.scale.setScalar(0.1);
-        });
-
-        const log4 = new ModelHandler(this.scene, './models/props/Log4.glb', (model) => {
-            model.position.set(0, 12.8, -38);
-            model.scale.setScalar(0.1);
-        });
-
-        const log5 = new ModelHandler(this.scene, './models/props/Log5.glb', (model) => {
-            model.position.set(0, 12.8, -38);
-            model.scale.setScalar(0.1);
-        });
+    dispose() {
+        this.fireHandler.dispose();
     }
 }

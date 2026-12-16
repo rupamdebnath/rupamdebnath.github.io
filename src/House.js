@@ -13,6 +13,8 @@ export default class House {
         this.camera = options.camera || null;
         this.renderer = options.renderer || null;
         this.audioHandler = options.audioHandler || null;
+        this.collision = options.collision || null;
+        this.buttonText = '';
 
         this.infoButton = null;
         this.infoText = null;
@@ -42,8 +44,50 @@ export default class House {
         this.house.position.copy(this.position);
         this.house.rotation.copy(this.rotation);
         this.scene.add(this.house);
+        this.addColliders();
 
         this.createDefaultInfoUI();
+    }
+
+    addColliders() {
+        if (!this.collision) {
+            return;
+        }
+        const rotation = this.rotation.y;
+        this.collision.addBox({
+            x: this.position.x, z: this.position.z, halfX: 2, halfZ: 2, rotation, tall: true
+        });
+        this.bushes.forEach((bush) => {
+            const { x, z } = this.toWorldPosition(bush.position);
+            this.collision.addCircle({ x, z, radius: bush.scale.x });
+        });
+    }
+
+    // Where a visitor stands to read this house
+    getEntrance() {
+        return this.toWorldPosition(new THREE.Vector3(0, 0, 4));
+    }
+
+    // Camera placement that fits the whole text panel on screen
+    getReadingView(camera) {
+        const panelSize = 5;
+        const margin = 1.12;
+        const halfHeight = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+        const distance = (panelSize / 2) * margin / Math.min(halfHeight, halfHeight * camera.aspect);
+        return {
+            position: this.toWorldPosition(new THREE.Vector3(0, 2.5, 3 + distance)),
+            target: this.toWorldPosition(new THREE.Vector3(0, 2.5, 3)),
+            isActive: () => this.infoText.isOpen()
+        };
+    }
+
+    // Same as clicking the button above the door, or closing the panel when it is open
+    toggleInfo() {
+        if (this.infoText.isOpen()) {
+            this.infoText.close();
+        } else {
+            this.infoButton.press();
+        }
     }
 
     normalizeRotation(rotation) {
@@ -130,6 +174,7 @@ export default class House {
     }
 
     setButtonText(content) {
+        this.buttonText = content;
         this.pendingButtonText = content;
         if (!this.infoButton) {
             this.createDefaultInfoUI();
